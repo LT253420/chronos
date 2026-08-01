@@ -1,0 +1,261 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Estilos globales de Chronos.
+ *
+ * La estética es la de un panel de control de una consola técnica:
+ * fondo completamente negro, un grid muy fino tipo blueprint, y un único
+ * color activo que cambia según el estado del sistema. Todo se controla con
+ * variables CSS para que toda la interfaz responda al estado al mismo tiempo.
+ */
+
+:root {
+  /* Tipografía técnica: JetBrains Mono con fallback monoespaciada. */
+  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace,
+    SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* El color activo global. Cambia según el estado del sistema.
+     Cualquier componente puede leer var(--accent) y reaccionar automáticamente. */
+  --accent: 148 163 184; /* idle: gris azulado sobrio */
+  --accent-glow: 148 163 184;
+  --accent-soft: 148 163 184;
+}
+
+/* Estado: Esperando (idle) — gris azulado, neutro y sobrio */
+html[data-state='idle'] {
+  --accent: 148 163 184;
+  --accent-glow: 148 163 184;
+  --accent-soft: 203 213 225;
+}
+
+/* Estado: Trabajando — verde */
+html[data-state='working'] {
+  --accent: 52 211 153;
+  --accent-glow: 16 185 129;
+  --accent-soft: 110 231 183;
+}
+
+/* Estado: Descanso — azul */
+html[data-state='break'] {
+  --accent: 96 165 250;
+  --accent-glow: 59 130 246;
+  --accent-soft: 147 197 253;
+}
+
+/* Estado: Pausado — amarillo suave */
+html[data-state='paused'] {
+  --accent: 250 204 21;
+  --accent-glow: 234 179 8;
+  --accent-soft: 253 224 71;
+}
+
+/* Estado: Completado — violeta */
+html[data-state='completed'] {
+  --accent: 167 139 250;
+  --accent-glow: 139 92 246;
+  --accent-soft: 196 181 253;
+}
+
+/* Estado: Error — rojo (ÚNICO uso permitido del rojo) */
+html[data-state='error'] {
+  --accent: 248 113 113;
+  --accent-glow: 239 68 68;
+  --accent-soft: 252 165 165;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: #000000;
+  color: rgba(226, 232, 240, 0.92);
+  font-family: var(--font-mono);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+/*
+ * Grid de blueprint: líneas muy sutiles sobre fondo negro.
+ * Se logra con dos gradientes repetidos (uno vertical, uno horizontal)
+ * de 40px cada uno, con un color casi imperceptible.
+ */
+.chronos-grid {
+  background-image:
+    linear-gradient(
+      to right,
+      rgba(148, 163, 184, 0.05) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(148, 163, 184, 0.05) 1px,
+      transparent 1px
+    );
+  background-size: 40px 40px;
+  background-position: center center;
+}
+
+/* Glow suave reutilizable. Usa el color activo global. */
+.chronos-glow {
+  box-shadow: 0 0 12px -2px rgb(var(--accent) / 0.35),
+    0 0 4px -1px rgb(var(--accent) / 0.25);
+}
+
+.chronos-glow-strong {
+  box-shadow: 0 0 20px -2px rgb(var(--accent) / 0.55),
+    0 0 8px -1px rgb(var(--accent) / 0.4);
+}
+
+.chronos-text-glow {
+  text-shadow: 0 0 12px rgb(var(--accent) / 0.45);
+}
+
+/* Bordes luminosos técnicos: esquinas con leve halo. */
+.chronos-border {
+  border: 1px solid rgb(var(--accent) / 0.25);
+  background-color: rgb(var(--accent) / 0.03);
+}
+
+.chronos-border-active {
+  border: 1px solid rgb(var(--accent) / 0.55);
+  background-color: rgb(var(--accent) / 0.06);
+}
+
+/* === Animaciones: cortas (150–250ms) y con propósito === */
+
+/* Hundimiento del botón al presionar. */
+@keyframes chronos-press {
+  0% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(1px) scale(0.985);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+/* Destello breve al activar un botón o cambiar de estado. */
+@keyframes chronos-flash {
+  0% {
+    box-shadow: 0 0 0 0 rgb(var(--accent) / 0);
+  }
+  30% {
+    box-shadow: 0 0 24px 2px rgb(var(--accent) / 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(var(--accent) / 0);
+  }
+}
+
+/* Respiración suave del Spotlight (lámpara industrial). */
+@keyframes chronos-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.03);
+  }
+}
+
+/* Aparición discreta de elementos (cambio de pantalla / estado). */
+@keyframes chronos-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Pulso del halo del Spotlight. */
+@keyframes chronos-halo {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+/* Animación de completado: breve destello violeta. */
+@keyframes chronos-complete {
+  0% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  40% {
+    transform: scale(1.04);
+    filter: brightness(1.5);
+  }
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}
+
+.animate-press {
+  animation: chronos-press 180ms ease-out;
+}
+.animate-flash {
+  animation: chronos-flash 220ms ease-out;
+}
+.animate-breathe {
+  animation: chronos-breathe 4s ease-in-out infinite;
+}
+.animate-halo {
+  animation: chronos-halo 3.5s ease-in-out infinite;
+}
+.animate-fade-in {
+  animation: chronos-fade-in 200ms ease-out;
+}
+.animate-complete {
+  animation: chronos-complete 600ms ease-out;
+}
+
+/* Scrollbar sobrio que combina con la estética. */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--accent) / 0.2);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--accent) / 0.35);
+}
+
+/* Foco accesible por teclado: anillo del color activo. */
+:focus-visible {
+  outline: 2px solid rgb(var(--accent) / 0.7);
+  outline-offset: 2px;
+}
+
+/* Respeto por reducción de movimiento. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
