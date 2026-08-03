@@ -20,8 +20,12 @@ export function Header({ onPauseJourney }: { onPauseJourney?: () => void }) {
 
         {/* Spotlight centrado */}
         <div className="flex items-center justify-center">
-          <SpotlightIndicator size={56} />
-        </div>
+  <img
+    src="/chronos-logo.png"
+    alt="ChronosLogo"
+    className="w-14 h-14 object-contain"
+  />
+</div>
 
         {/* Botón Pausar jornada (derecha) */}
         <div className="w-[80px] sm:w-[120px] flex justify-end">
