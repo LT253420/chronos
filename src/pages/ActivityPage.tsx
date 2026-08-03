@@ -236,7 +236,21 @@ export function ActivityPage({
         />
         <SecondaryInfo
           label="Disponible"
-          value={formatDuration(available)}
+          value={formatClock(available)}
+          valueClassName={
+            available > 6 * 3600
+              ? 'text-[rgb(var(--accent-soft))]'
+              : available > 0
+              ? 'text-yellow-400'
+              : 'text-red-400'
+          }
+          labelClassName={
+            available > 6 * 3600
+              ? 'text-slate-500'
+              : available > 0
+              ? 'text-yellow-500/70'
+              : 'text-red-500/70'
+          }
         />
       </div>
 
@@ -309,18 +323,22 @@ function SecondaryInfo({
   icon,
   label,
   value,
+  valueClassName,
+  labelClassName,
 }: {
   icon?: React.ReactNode;
   label: string;
   value: string;
+  valueClassName?: string;
+  labelClassName?: string;
 }) {
   return (
     <div className="chronos-border rounded-lg p-3 text-center">
-      <div className="flex items-center justify-center gap-1.5 text-slate-500 mb-1">
+      <div className={`flex items-center justify-center gap-1.5 mb-1 ${labelClassName ?? 'text-slate-500'}`}>
         {icon}
         <span className="text-[10px] tracking-widest uppercase">{label}</span>
       </div>
-      <div className="text-sm sm:text-base font-medium text-slate-300 tabular-nums">
+      <div className={`text-sm sm:text-base font-medium tabular-nums ${valueClassName ?? 'text-slate-300'}`}>
         {value}
       </div>
     </div>

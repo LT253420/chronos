@@ -261,6 +261,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         state: 'idle',
         pomodoro_phase: null,
         phase_remaining_seconds: 0,
+        accumulated_worked_seconds: 0,
         session_started_at: null,
         updated_at: new Date().toISOString(),
       };

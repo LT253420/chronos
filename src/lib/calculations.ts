@@ -6,6 +6,7 @@ import {
 import {
   committedSecondsFor,
   secondsSinceJourneyStart,
+  secondsSinceMidnight,
   todayString,
 } from '@/lib/time';
 
@@ -90,17 +91,21 @@ export function totalCommittedToday(
 }
 
 /**
- * Tiempo disponible: lo que queda de la jornada menos lo comprometido.
- * Se mide desde el inicio de la jornada (no desde medianoche). Antes de
- * comenzar la jornada el tiempo disponible es el día completo (no corre).
+ * Tiempo disponible: tiempo restante hasta las 00:00 del día actual menos
+ * el tiempo comprometido pendiente.
+ *
+ * - Se calcula desde el momento actual hasta medianoche (no desde el inicio
+ *   de la jornada). El único límite temporal es la finalización del día.
+ * - No utiliza horas de sueño fijas ni asume que el usuario duerme.
+ * - Puede ser negativo si el tiempo comprometido excede el tiempo restante.
  */
 export function availableToday(
   committed: number,
-  journeyStartedAt: string | null,
+  _journeyStartedAt: string | null,
   now: Date = new Date()
 ): number {
-  const elapsed = secondsSinceJourneyStart(journeyStartedAt, now);
-  return Math.max(0, SECONDS_PER_DAY - elapsed - committed);
+  const remainingToMidnight = SECONDS_PER_DAY - secondsSinceMidnight(now);
+  return remainingToMidnight - committed;
 }
 
 /**

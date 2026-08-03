@@ -15,6 +15,20 @@ import {
 import { ActivityCard } from '@/components/ActivityCard';
 import { ActivityWithProgress } from '@/types';
 
+/** Devuelve las clases de color para el indicador Disponible según el valor. */
+function availableColorClass(availableSeconds: number): string {
+  if (availableSeconds > 6 * 3600) return 'text-[rgb(var(--accent-soft))]';
+  if (availableSeconds > 0) return 'text-yellow-400';
+  return 'text-red-400';
+}
+
+/** Devuelve las clases de color del título de Disponible. */
+function availableLabelColorClass(availableSeconds: number): string {
+  if (availableSeconds > 6 * 3600) return 'text-slate-500';
+  if (availableSeconds > 0) return 'text-yellow-500/70';
+  return 'text-red-500/70';
+}
+
 /**
  * Dashboard: pantalla principal. Responde una sola pregunta:
  *   ¿Cómo viene mi día?
@@ -40,6 +54,8 @@ export function Dashboard({ onSelectActivity }: DashboardProps) {
     () => availableToday(committed, journeyStartedAt, now),
     [committed, journeyStartedAt, now]
   );
+  const availableValColor = availableColorClass(available);
+  const availableLabelColor = availableLabelColorClass(available);
   const unregistered = useMemo(
     () => unregisteredToday(registered, journeyStartedAt, now),
     [registered, journeyStartedAt, now]
@@ -69,6 +85,8 @@ export function Dashboard({ onSelectActivity }: DashboardProps) {
             icon={<Gauge size={16} />}
             label="Disponible"
             value={formatDuration(available)}
+            valueClassName={availableValColor}
+            labelClassName={availableLabelColor}
           />
           <TimeIndicator
             icon={<BookOpen size={16} />}
@@ -150,21 +168,25 @@ function TimeIndicator({
   label,
   value,
   muted,
+  valueClassName,
+  labelClassName,
 }: {
   icon: React.ReactNode;
   label: string;
   value: string;
   muted?: boolean;
+  valueClassName?: string;
+  labelClassName?: string;
 }) {
   return (
     <div className="chronos-border rounded-xl p-3 sm:p-4 flex flex-col gap-1">
-      <div className="flex items-center gap-1.5 text-slate-500">
+      <div className={`flex items-center gap-1.5 ${labelClassName ?? 'text-slate-500'}`}>
         {icon}
         <span className="text-[10px] tracking-widest uppercase">{label}</span>
       </div>
       <div
         className={`text-xl sm:text-2xl font-medium tabular-nums ${
-          muted ? 'text-slate-400' : 'text-[rgb(var(--accent-soft))]'
+          valueClassName ?? (muted ? 'text-slate-400' : 'text-[rgb(var(--accent-soft))]')
         }`}
       >
         {value}

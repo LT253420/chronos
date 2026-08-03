@@ -61,6 +61,8 @@ export interface ActiveSession {
   pomodoro_phase: PomodoroPhase;
   /** Segundos que restan en la fase actual (trabajo o descanso). */
   phase_remaining_seconds: number;
+  /** Trabajado acumulado antes del segmento actual (para sync entre dispositivos). */
+  accumulated_worked_seconds: number;
   session_started_at: string | null;
   updated_at: string;
 }

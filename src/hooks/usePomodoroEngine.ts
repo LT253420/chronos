@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useData } from '@/context/DataContext';
 import { useSystem } from '@/context/SystemContext';
-import { Activity, PomodoroPhase, SystemState } from '@/types';
+import { Activity, ActiveSession, PomodoroPhase, SystemState } from '@/types';
 
 /**
  * Motor Pomodoro + cronómetro de Chronos.
@@ -54,12 +54,7 @@ export interface PomodoroEngine {
 
 export function usePomodoroEngine(
   activity: Activity | null,
-  session: {
-    state: SystemState;
-    pomodoro_phase: PomodoroPhase;
-    phase_remaining_seconds: number;
-    activity_id: string | null;
-  } | null,
+  session: ActiveSession | null,
   onCompleted: () => void
 ): PomodoroEngine {
   const { addProgress, setSession } = useData();
@@ -75,7 +70,7 @@ export function usePomodoroEngine(
   const activityRef = useRef<Activity | null>(activity);
   const onCompletedRef = useRef(onCompleted);
   const accumulatorRef = useRef(0); // segundos acumulados para guardar en lote
-  const hydratedRef = useRef(false); // evita re-hidratar en cada cambio de sesión
+  const lastSeenUpdatedAtRef = useRef<string | null>(null); // evita procesar el mismo evento de sesión dos veces
 
   // Mantener los refs sincronizados con los props/cambios externos.
   // Solo actualizamos si el prop no es null: cuando llamamos a start() con una
@@ -102,19 +97,60 @@ export function usePomodoroEngine(
   const [engineState, setEngineState] = useState<SystemState>(
     session?.state ?? 'idle'
   );
-  const [running, setRunning] = useState(false);
+  const [running, setRunning] = useState(
+    session?.state === 'working' || session?.state === 'break'
+  );
 
-  // Hidrata los refs con el estado de la sesión al montar (p. ej. al volver
-  // del navegador cerrado y reanudar una actividad pausada).
+  // ===== Hidratación / sincronización entre dispositivos =====
+  // Cada vez que la sesión cambia (por realtime de Supabase o por una acción
+  // local), recalcula los refs desde los datos almacenados. Esto permite que
+  // cualquier dispositivo reconstruya el tiempo exacto usando
+  // accumulated_worked_seconds + (now - session_started_at).
   useEffect(() => {
-    if (hydratedRef.current || !session) return;
-    hydratedRef.current = true;
+    if (!session) return;
+    if (session.updated_at === lastSeenUpdatedAtRef.current) return;
+    lastSeenUpdatedAtRef.current = session.updated_at;
+
     sessionStateRef.current = session.state;
     pomodoroPhaseRef.current = session.pomodoro_phase;
-    phaseRemainingRef.current = session.phase_remaining_seconds;
-    setDisplayPhase(session.phase_remaining_seconds);
+
+    const accumulated = session.accumulated_worked_seconds ?? 0;
+
+    if (
+      (session.state === 'working' || session.state === 'break') &&
+      session.session_started_at
+    ) {
+      const elapsed = Math.max(
+        0,
+        Math.floor(
+          (Date.now() - new Date(session.session_started_at).getTime()) /
+            1000
+        )
+      );
+      if (session.state === 'working') {
+        sessionWorkedRef.current = accumulated + elapsed;
+      } else {
+        sessionWorkedRef.current = accumulated;
+      }
+      phaseRemainingRef.current = Math.max(
+        0,
+        session.phase_remaining_seconds - elapsed
+      );
+    } else {
+      sessionWorkedRef.current = accumulated;
+      phaseRemainingRef.current = session.phase_remaining_seconds;
+    }
+
+    setDisplayPhase(phaseRemainingRef.current);
+    setDisplayWorked(sessionWorkedRef.current);
     setDisplayPomodoroPhase(session.pomodoro_phase);
-  }, [session]);
+    setEngineState(session.state);
+    setState(session.state);
+
+    const shouldRun =
+      session.state === 'working' || session.state === 'break';
+    setRunning(shouldRun);
+  }, [session, setState]);
 
   /** Guarda el progreso acumulado en la base de datos y reinicia el acumulador. */
   const flushProgress = useCallback(async () => {
@@ -151,6 +187,8 @@ export function usePomodoroEngine(
       state: 'completed' as SystemState,
       pomodoro_phase: null,
       phase_remaining_seconds: 0,
+      accumulated_worked_seconds: sessionWorkedRef.current,
+      session_started_at: null,
     });
     onCompletedRef.current();
   }, [flushProgress, setSession, setState, stopTick]);
@@ -227,6 +265,8 @@ export function usePomodoroEngine(
           state: 'break' as SystemState,
           pomodoro_phase: 'break',
           phase_remaining_seconds: a.break_seconds,
+          accumulated_worked_seconds: sessionWorkedRef.current,
+          session_started_at: new Date().toISOString(),
         });
       }
       return;
@@ -253,6 +293,7 @@ export function usePomodoroEngine(
           state: 'working' as SystemState,
           pomodoro_phase: 'work',
           phase_remaining_seconds: a.work_seconds,
+          session_started_at: new Date().toISOString(),
         });
       }
     }
@@ -278,11 +319,14 @@ export function usePomodoroEngine(
   }, [running, startTick, stopTick]);
 
   // Reinicia el contador de sesión cuando cambia la actividad.
+  // Solo si NO hay sesión activa para esta actividad (la hidratación se encarga
+  // de ese caso).
   useEffect(() => {
+    if (session) return;
     sessionWorkedRef.current = 0;
     accumulatorRef.current = 0;
     setDisplayWorked(0);
-  }, [activity?.id]);
+  }, [activity?.id, session]);
 
   /** Inicia una nueva actividad desde cero. */
   const start = useCallback<PomodoroEngine['start']>(
@@ -307,6 +351,7 @@ export function usePomodoroEngine(
           pomodoro_phase: 'work',
           phase_remaining_seconds: act.work_seconds,
           session_started_at: new Date().toISOString(),
+          accumulated_worked_seconds: 0,
         });
       } else {
         pomodoroPhaseRef.current = null;
@@ -321,6 +366,7 @@ export function usePomodoroEngine(
           pomodoro_phase: null,
           phase_remaining_seconds: 0,
           session_started_at: new Date().toISOString(),
+          accumulated_worked_seconds: 0,
         });
       }
     },
@@ -334,23 +380,35 @@ export function usePomodoroEngine(
     sessionStateRef.current = 'paused';
     setState('paused');
     await flushProgress();
-    await setSession({ state: 'paused' as SystemState });
+    await setSession({
+      state: 'paused' as SystemState,
+      accumulated_worked_seconds: sessionWorkedRef.current,
+      phase_remaining_seconds: phaseRemainingRef.current,
+      session_started_at: null,
+    });
   }, [flushProgress, setSession, setState]);
 
   /** Reanuda desde pausa. */
   const resume = useCallback<PomodoroEngine['resume']>(async () => {
     const wasBreak = pomodoroPhaseRef.current === 'break';
     setRunning(true);
+    const nowIso = new Date().toISOString();
     if (wasBreak) {
       sessionStateRef.current = 'break';
       setEngineState('break');
       setState('break');
-      await setSession({ state: 'break' as SystemState });
+      await setSession({
+        state: 'break' as SystemState,
+        session_started_at: nowIso,
+      });
     } else {
       sessionStateRef.current = 'working';
       setEngineState('working');
       setState('working');
-      await setSession({ state: 'working' as SystemState });
+      await setSession({
+        state: 'working' as SystemState,
+        session_started_at: nowIso,
+      });
     }
   }, [setSession, setState]);
 
@@ -374,6 +432,7 @@ export function usePomodoroEngine(
       pomodoro_phase: null,
       phase_remaining_seconds: 0,
       session_started_at: null,
+      accumulated_worked_seconds: 0,
     });
   }, [flushProgress, setSession, setState]);
 

@@ -29,14 +29,16 @@ export function formatDurationShort(totalSeconds: number): string {
   return `${s}s`;
 }
 
-/** Convierte segundos a HH:MM:SS para el temporizador principal. */
+/** Convierte segundos a HH:MM:SS para el temporizador principal.
+ *  Soporta valores negativos (prefijo -) para el tiempo disponible. */
 export function formatClock(totalSeconds: number): string {
-  const s = Math.max(0, Math.floor(totalSeconds));
+  const negative = totalSeconds < 0;
+  const s = Math.max(0, Math.floor(Math.abs(totalSeconds)));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
   const pad = (n: number) => n.toString().padStart(2, '0');
-  return `${pad(h)}:${pad(m)}:${pad(sec)}`;
+  return `${negative ? '-' : ''}${pad(h)}:${pad(m)}:${pad(sec)}`;
 }
 
 /** Convierte minutos a segundos (para formularios de administración). */
