@@ -105,7 +105,7 @@ export function Dashboard({ onSelectActivity }: DashboardProps) {
           </div>
           <button
             onClick={() => onSelectActivity(suggested)}
-            className="shrink-0 px-4 py-2 text-sm font-medium tracking-wider uppercase rounded-md border border-[rgb(var(--accent)/0.4)] bg-[rgb(var(--accent)/0.08)] text-[rgb(var(--accent-soft))] hover:bg-[rgb(var(--accent)/0.15)] hover:chronos-glow transition-all duration-200"
+            className="shrink-0 px-4 py-2 text-sm font-medium tracking-wider uppercase rounded-md border border-[rgb(var(--accent)/0.4)] bg-[rgb(var(--accent)/0.08)] text-[rgb(var(--accent-soft))] hover:bg-[rgb(var(--accent)/0.15)] hover:chronos-glow transition-all duration-200 min-h-[44px]"
           >
             Comenzar
           </button>

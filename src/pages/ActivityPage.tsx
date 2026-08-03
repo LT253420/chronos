@@ -173,7 +173,7 @@ export function ActivityPage({
       : Pause;
 
   return (
-    <div className="flex flex-col items-center min-h-[calc(100vh-200px)] animate-fade-in">
+    <div className="flex flex-col items-center min-h-[calc(100vh-280px)] supports-[height:100dvh]:min-h-[calc(100dvh-280px)] animate-fade-in px-4">
       {/* ===== Spotlight + estado ===== */}
       <div className="flex flex-col items-center gap-2 mb-6">
         <SpotlightIndicator size={80} />
@@ -242,7 +242,7 @@ export function ActivityPage({
 
       {/* ===== Controles ===== */}
       <div className="flex flex-wrap items-center justify-center gap-3 w-full max-w-2xl">
-        <HudButton onClick={() => void handlePrimary()} className="min-w-[140px]">
+        <HudButton onClick={() => void handlePrimary()} className="min-w-[140px] min-h-[48px]">
           <PrimaryIcon size={18} />
           {primaryLabel}
         </HudButton>

@@ -66,18 +66,21 @@ export function useRecovery(): { recovered: boolean; error: string | null } {
           today: realToday,
           last_sync: now.toISOString(),
           journey_started_at: null,
+          journey_paused_at: null,
         });
       }
 
       // 2) Reconstrucción del tiempo transcurrido.
-      //    Solo tiene sentido si la jornada está iniciada Y había una sesión
-      //    activa (working/break). Si la app se cerró durante una pausa o sin
-      //    sesión, no hay tiempo que reconstruir.
+      //    Solo tiene sentido si la jornada está iniciada, NO está pausada, Y
+      //    había una sesión activa (working/break). Si la app se cerró durante
+      //    una pausa de jornada o sin sesión, no hay tiempo que reconstruir.
       const journeyStarted = dayState?.journey_started_at ?? null;
+      const journeyPaused = dayState?.journey_paused_at ?? null;
       const lastSync = dayState?.last_sync ?? now.toISOString();
 
       if (
         journeyStarted &&
+        !journeyPaused &&
         session &&
         (session.state === 'working' || session.state === 'break') &&
         session.activity_id
@@ -93,7 +96,11 @@ export function useRecovery(): { recovered: boolean; error: string | null } {
       }
 
       // 3) Actualizar last_sync para la próxima recuperación.
-      await setDayState({ last_sync: now.toISOString() });
+      //    Si la jornada está pausada, NO actualizamos last_sync: el tiempo
+      //    transcurrido mientras estuvo pausada no debe contar al reanudar.
+      if (!journeyPaused) {
+        await setDayState({ last_sync: now.toISOString() });
+      }
 
       setRecovered(true);
     } catch (e) {

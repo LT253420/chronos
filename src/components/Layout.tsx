@@ -17,17 +17,18 @@ interface LayoutProps {
   children: ReactNode;
   route: Route;
   onNavigate: (route: Route) => void;
+  onPauseJourney?: () => void;
 }
 
-export function Layout({ children, route, onNavigate }: LayoutProps) {
+export function Layout({ children, route, onNavigate, onPauseJourney }: LayoutProps) {
   return (
-    <div className="min-h-screen chronos-grid flex flex-col">
-      <Header />
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10">
+    <div className="min-h-[100vh] supports-[height:100dvh]:min-h-[100dvh] chronos-grid flex flex-col">
+      <Header onPauseJourney={onPauseJourney} />
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 min-w-0">
         {children}
       </main>
-      <nav className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 border-t border-white/5">
-        <div className="flex items-center justify-center gap-2 sm:gap-4">
+      <nav className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 border-t border-white/5 safe-area-x">
+        <div className="flex items-center justify-center gap-2 sm:gap-4 overflow-x-auto">
           {NAV_ITEMS.map((item) => (
             <NavItem
               key={item.route}
@@ -59,7 +60,7 @@ function NavItem({
   return (
     <button
       onClick={onClick}
-      className={`flex flex-col items-center gap-1 px-3 sm:px-5 py-2 rounded-md transition-all duration-200 border ${
+      className={`flex flex-col items-center gap-1 px-3 sm:px-5 py-2 rounded-md transition-all duration-200 border min-w-[44px] min-h-[44px] ${
         active
           ? 'border-[rgb(var(--accent)/0.4)] bg-[rgb(var(--accent)/0.08)] text-[rgb(var(--accent-soft))] chronos-glow'
           : 'border-transparent text-slate-500 hover:text-slate-300 hover:border-white/10'

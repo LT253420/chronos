@@ -12,7 +12,7 @@
  */
 export function Footer() {
   return (
-    <footer className="w-full py-8 mt-8 border-t border-white/5">
+    <footer className="w-full py-8 mt-8 border-t border-white/5 safe-area-x safe-area-bottom">
       <div className="max-w-4xl mx-auto px-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex flex-col items-center sm:items-start gap-1 text-center sm:text-left">

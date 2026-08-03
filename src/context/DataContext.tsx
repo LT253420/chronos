@@ -55,8 +55,14 @@ interface DataContextValue {
   // Jornada
   /** Momento de inicio de la jornada actual (ISO) o null si no inició. */
   journeyStartedAt: string | null;
+  /** Momento en que la jornada fue pausada (ISO) o null si no está pausada. */
+  journeyPausedAt: string | null;
   /** Inicia la jornada: guarda la hora exacta y la persiste en Supabase. */
   startJourney: () => Promise<void>;
+  /** Pausa la jornada: detiene el conteo de tiempo sin avanzar cálculos. */
+  pauseJourney: () => Promise<void>;
+  /** Reanuda la jornada: ajusta el inicio para saltar el tiempo pausado. */
+  resumeJourney: () => Promise<void>;
   // Operaciones de actividades
   createActivity: (input: {
     name: string;
@@ -276,6 +282,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         today: todayString(),
         last_sync: new Date().toISOString(),
         journey_started_at: null,
+        journey_paused_at: null,
       };
       const current = dayState ?? base;
       const next = {
@@ -299,11 +306,51 @@ export function DataProvider({ children }: { children: ReactNode }) {
       today: todayString(),
       last_sync: nowIso,
       journey_started_at: nowIso,
+      journey_paused_at: null,
     };
     const current = dayState ?? base;
     const next = {
       ...current,
       journey_started_at: nowIso,
+      last_sync: nowIso,
+      journey_paused_at: null,
+    };
+    const { error } = await supabase.from('day_state').upsert(next);
+    if (error) throw error;
+    setDayStateState(next);
+  }, [dayState]);
+
+  // ===== Jornada: pausar el día =====
+  // Detiene el conteo de tiempo. No modifica ningún dato registrado.
+  const pauseJourney = useCallback(async () => {
+    if (!dayState || !dayState.journey_started_at) return;
+    const nowIso = new Date().toISOString();
+    const next: DayState = {
+      ...dayState,
+      journey_paused_at: nowIso,
+      last_sync: nowIso,
+    };
+    const { error } = await supabase.from('day_state').upsert(next);
+    if (error) throw error;
+    setDayStateState(next);
+  }, [dayState]);
+
+  // ===== Jornada: reanudar el día =====
+  // Avanza journey_started_at para saltar el tiempo pausado, de modo que
+  // el tiempo transcurrido mientras estuvo pausada NO cuente como sin registrar.
+  const resumeJourney = useCallback(async () => {
+    if (!dayState || !dayState.journey_paused_at) return;
+    const nowIso = new Date().toISOString();
+    const pausedAt = new Date(dayState.journey_paused_at);
+    const startAt = new Date(dayState.journey_started_at!);
+    const pausedDurationMs = new Date(nowIso).getTime() - pausedAt.getTime();
+    const newStart = new Date(
+      startAt.getTime() + pausedDurationMs
+    ).toISOString();
+    const next: DayState = {
+      ...dayState,
+      journey_started_at: newStart,
+      journey_paused_at: null,
       last_sync: nowIso,
     };
     const { error } = await supabase.from('day_state').upsert(next);
@@ -422,6 +469,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const registered = totalRegisteredToday(todayProgress);
   const committed = totalCommittedToday(activities, todayProgress);
   const journeyStartedAt = dayState?.journey_started_at ?? null;
+  const journeyPausedAt = dayState?.journey_paused_at ?? null;
 
   const value: DataContextValue = {
     activities,
@@ -434,7 +482,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
     registered,
     committed,
     journeyStartedAt,
+    journeyPausedAt,
     startJourney,
+    pauseJourney,
+    resumeJourney,
     createActivity,
     updateActivity,
     deleteActivity,

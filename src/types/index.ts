@@ -78,6 +78,12 @@ export interface DayState {
    * Mientras sea null, NO corre el tiempo sin registrar ni el disponible.
    */
   journey_started_at: string | null;
+  /**
+   * Momento en que el usuario pausó la jornada (ISO). Mientras no sea null,
+   * la jornada está pausada: el tiempo sin registrar y disponible NO avanzan.
+   * Al reanudar, se avanza journey_started_at para "saltar" el tiempo pausado.
+   */
+  journey_paused_at: string | null;
 }
 
 /** Registro histórico de un día ya archivado. */

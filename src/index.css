@@ -71,6 +71,20 @@ body,
   height: 100%;
 }
 
+/*
+ * Soporte de altura dinámica para móviles.
+ * 100vh incluye las barras del navegador en iOS/Android, lo que causa
+ * elementos cortados. 100dvh se ajusta solo cuando las barras aparecen.
+ * Usamos dvh con fallback vh para navegadores antiguos.
+ */
+@supports (height: 100dvh) {
+  html,
+  body,
+  #root {
+    height: 100dvh;
+  }
+}
+
 body {
   margin: 0;
   background-color: #000000;
@@ -79,6 +93,44 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
+  /* Evita el realce azul al tocar en iOS/Android. */
+  -webkit-tap-highlight-color: transparent;
+  /* Previene zoom al doble tap en móvil. */
+  touch-action: manipulation;
+  /* Evita scroll elástico (bounce) en iOS. */
+  overscroll-behavior: none;
+}
+
+/*
+ * Inputs con font-size >= 16px para evitar el zoom automático
+ * que hace iOS Safari al enfocar campos de texto.
+ */
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+@media (min-width: 640px) {
+  input,
+  select,
+  textarea {
+    font-size: inherit;
+  }
+}
+
+/*
+ * Safe Areas: padding para dispositivos con notch o barra inferior.
+ * env(safe-area-inset-*) respeta el área segura del dispositivo.
+ */
+.safe-area-top {
+  padding-top: env(safe-area-inset-top);
+}
+.safe-area-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.safe-area-x {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 /*

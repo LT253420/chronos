@@ -226,7 +226,7 @@ function ActivityRow({
       <div className="flex items-center gap-2 shrink-0">
         <button
           onClick={onEdit}
-          className="p-2 rounded-md border border-white/10 text-slate-400 hover:text-slate-200 hover:border-white/20 transition-all duration-200"
+          className="p-2.5 rounded-md border border-white/10 text-slate-400 hover:text-slate-200 hover:border-white/20 transition-all duration-200 min-w-[44px] min-h-[44px] flex items-center justify-center"
           aria-label="Editar actividad"
         >
           <Pencil size={16} />
@@ -238,14 +238,14 @@ function ActivityRow({
                 setConfirmDelete(false);
                 onDelete();
               }}
-              className="p-2 rounded-md border border-red-500/40 text-red-300 hover:bg-red-500/10 transition-all duration-200"
+              className="p-2.5 rounded-md border border-red-500/40 text-red-300 hover:bg-red-500/10 transition-all duration-200 min-w-[44px] min-h-[44px] flex items-center justify-center"
               aria-label="Confirmar eliminación"
             >
               <Check size={16} />
             </button>
             <button
               onClick={() => setConfirmDelete(false)}
-              className="p-2 rounded-md border border-white/10 text-slate-400 hover:text-slate-200 transition-all duration-200"
+              className="p-2.5 rounded-md border border-white/10 text-slate-400 hover:text-slate-200 transition-all duration-200 min-w-[44px] min-h-[44px] flex items-center justify-center"
               aria-label="Cancelar eliminación"
             >
               <X size={16} />
@@ -254,7 +254,7 @@ function ActivityRow({
         ) : (
           <button
             onClick={() => setConfirmDelete(true)}
-            className="p-2 rounded-md border border-white/10 text-slate-400 hover:text-red-300 hover:border-red-500/30 transition-all duration-200"
+            className="p-2.5 rounded-md border border-white/10 text-slate-400 hover:text-red-300 hover:border-red-500/30 transition-all duration-200 min-w-[44px] min-h-[44px] flex items-center justify-center"
             aria-label="Eliminar actividad"
           >
             <Trash2 size={16} />
@@ -322,7 +322,7 @@ function ActivityForm({
           onChange={(e) => setName(e.target.value)}
           placeholder="Ej: Desarrollo"
           autoFocus
-          className="w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 text-slate-100 text-sm focus:border-[rgb(var(--accent)/0.5)] focus:outline-none transition-colors"
+          className="w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 text-slate-100 text-base sm:text-sm focus:border-[rgb(var(--accent)/0.5)] focus:outline-none transition-colors min-h-[44px]"
         />
       </Field>
 
@@ -343,7 +343,7 @@ function ActivityForm({
         </span>
         <button
           onClick={() => setPomodoro((v) => !v)}
-          className={`relative w-12 h-6 rounded-full transition-all duration-200 border ${
+          className={`relative w-14 h-9 rounded-full transition-all duration-200 border touch-manipulation ${
             pomodoro
               ? 'border-[rgb(var(--accent)/0.5)] bg-[rgb(var(--accent)/0.2)]'
               : 'border-white/10 bg-white/[0.04]'
@@ -351,7 +351,7 @@ function ActivityForm({
           aria-label="Activar o desactivar Pomodoro"
         >
           <span
-            className={`absolute top-0.5 w-4 h-4 rounded-full transition-all duration-200 ${
+            className={`absolute top-1 w-7 h-7 rounded-full transition-all duration-200 ${
               pomodoro
                 ? 'left-7 bg-[rgb(var(--accent-soft))] chronos-glow'
                 : 'left-1 bg-slate-500'
@@ -428,13 +428,13 @@ function NumberInput({
   step?: number;
 }) {
   return (
-    <input
+      <input
       type="number"
       value={value}
       min={min}
       step={step}
       onChange={(e) => onChange(Math.max(min, Number(e.target.value) || min))}
-      className="w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 text-slate-100 text-sm tabular-nums focus:border-[rgb(var(--accent)/0.5)] focus:outline-none transition-colors"
+      className="w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 text-slate-100 text-base sm:text-sm tabular-nums focus:border-[rgb(var(--accent)/0.5)] focus:outline-none transition-colors min-h-[44px]"
     />
   );
 }

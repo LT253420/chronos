@@ -76,7 +76,7 @@ export function ActivityCard({ activity, onSelect }: ActivityCardProps) {
       <button
         onClick={onSelect}
         disabled={completed}
-        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium tracking-wider uppercase rounded-md border transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed border-[rgb(var(--accent)/0.35)] bg-[rgb(var(--accent)/0.06)] text-[rgb(var(--accent-soft))] hover:bg-[rgb(var(--accent)/0.14)] hover:border-[rgb(var(--accent)/0.55)] hover:chronos-glow"
+        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium tracking-wider uppercase rounded-md border transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed border-[rgb(var(--accent)/0.35)] bg-[rgb(var(--accent)/0.06)] text-[rgb(var(--accent-soft))] hover:bg-[rgb(var(--accent)/0.14)] hover:border-[rgb(var(--accent)/0.55)] hover:chronos-glow min-h-[44px]"
       >
         {completed ? <Check size={16} /> : <Play size={16} />}
         {completed ? 'Completada' : 'Comenzar'}
