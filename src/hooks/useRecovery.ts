@@ -74,16 +74,29 @@ export function useRecovery(): { recovered: boolean; error: string | null } {
       //    Solo tiene sentido si la jornada está iniciada, NO está pausada, Y
       //    había una sesión activa (working/break). Si la app se cerró durante
       //    una pausa de jornada o sin sesión, no hay tiempo que reconstruir.
+      //    Si otro dispositivo actualizó la sesión recientemente (heartbeat),
+      //    no reconstruimos: ese dispositivo es el propietario y ya está
+      //    contando el tiempo.
       const journeyStarted = dayState?.journey_started_at ?? null;
       const journeyPaused = dayState?.journey_paused_at ?? null;
       const lastSync = dayState?.last_sync ?? now.toISOString();
+
+      // Si la sesión fue actualizada en los últimos 30 segundos, asumimos que
+      // otro dispositivo la está gestionando activamente (heartbeat del
+      // propietario). No reconstruimos para no pisar su cronómetro.
+      const sessionUpdatedAt = session?.updated_at
+        ? new Date(session.updated_at).getTime()
+        : 0;
+      const recentlyUpdated =
+        now.getTime() - sessionUpdatedAt < 30 * 1000;
 
       if (
         journeyStarted &&
         !journeyPaused &&
         session &&
         (session.state === 'working' || session.state === 'break') &&
-        session.activity_id
+        session.activity_id &&
+        !recentlyUpdated
       ) {
         await reconstructSession({
           session,

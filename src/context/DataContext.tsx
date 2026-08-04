@@ -95,14 +95,29 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Ref para evitar renders en cascada al desmontar.
+  // Refs para evitar closures obsoletos en callbacks y en handlers de Realtime.
+  // Siempre reflejan el último estado conocido (que es un espejo de Supabase).
   const mounted = useRef(true);
+  const sessionRef = useRef<ActiveSession | null>(null);
+  const dayStateRef = useRef<DayState | null>(null);
+  const activitiesRef = useRef<Activity[]>([]);
+  const progressRef = useRef<Progress[]>([]);
+  const historyRef = useRef<HistoryEntry[]>([]);
+  const loadAllRef = useRef<() => Promise<void>>(async () => {});
+
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
   }, []);
+
+  // Mantiene los refs sincronizados con el estado en cada render.
+  sessionRef.current = session;
+  dayStateRef.current = dayState;
+  activitiesRef.current = activities;
+  progressRef.current = progress;
+  historyRef.current = history;
 
   /** Carga inicial de todos los datos desde Supabase. */
   const loadAll = useCallback(async () => {
@@ -135,7 +150,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void loadAll();
+    loadAllRef.current = loadAll;
   }, [loadAll]);
 
   // ===== Actividades =====
@@ -266,13 +281,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
         session_started_at: null,
         updated_at: new Date().toISOString(),
       };
-      const current = session ?? base;
+      // Usa el ref para no depender de `session` en el closure (evita
+      // closures obsoletos cuando varios dispositivos escriben a la vez).
+      const current = sessionRef.current ?? base;
       const next = { ...current, ...patch, updated_at: new Date().toISOString() };
       const { error } = await supabase.from('active_session').upsert(next);
       if (error) throw error;
       setSessionState(next);
     },
-    [session]
+    []
   );
 
   // ===== Estado del día =====
@@ -286,7 +303,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         journey_started_at: null,
         journey_paused_at: null,
       };
-      const current = dayState ?? base;
+      const current = dayStateRef.current ?? base;
       const next = {
         ...current,
         ...patch,
@@ -296,7 +313,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (error) throw error;
       setDayStateState(next);
     },
-    [dayState]
+    []
   );
 
   // ===== Historial =====
@@ -325,15 +342,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const startJourney = useCallback(async () => {
     const nowIso = new Date().toISOString();
     const today = todayString();
+    const ds = dayStateRef.current;
 
     // Si había una jornada previa hoy, archivar y reiniciar como cambio de día.
-    if (dayState?.journey_started_at && dayState.today === today) {
+    if (ds?.journey_started_at && ds.today === today) {
       await archiveDay({
         dayToArchive: today,
-        activities,
-        progress,
-        history,
-        journeyStartedAt: dayState.journey_started_at,
+        activities: activitiesRef.current,
+        progress: progressRef.current,
+        history: historyRef.current,
+        journeyStartedAt: ds.journey_started_at,
         saveHistoryEntry,
       });
       // Borrar el progreso de hoy (en un cambio de día real, el progreso del
@@ -374,37 +392,39 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const { error } = await supabase.from('day_state').upsert(next);
     if (error) throw error;
     setDayStateState(next);
-  }, [dayState, activities, progress, history, saveHistoryEntry]);
+  }, [saveHistoryEntry]);
 
   // ===== Jornada: pausar el día =====
   // Detiene el conteo de tiempo. No modifica ningún dato registrado.
   const pauseJourney = useCallback(async () => {
-    if (!dayState || !dayState.journey_started_at) return;
+    const ds = dayStateRef.current;
+    if (!ds || !ds.journey_started_at) return;
     const nowIso = new Date().toISOString();
     const next: DayState = {
-      ...dayState,
+      ...ds,
       journey_paused_at: nowIso,
       last_sync: nowIso,
     };
     const { error } = await supabase.from('day_state').upsert(next);
     if (error) throw error;
     setDayStateState(next);
-  }, [dayState]);
+  }, []);
 
   // ===== Jornada: reanudar el día =====
   // Avanza journey_started_at para saltar el tiempo pausado, de modo que
   // el tiempo transcurrido mientras estuvo pausada NO cuente como sin registrar.
   const resumeJourney = useCallback(async () => {
-    if (!dayState || !dayState.journey_paused_at) return;
+    const ds = dayStateRef.current;
+    if (!ds || !ds.journey_paused_at) return;
     const nowIso = new Date().toISOString();
-    const pausedAt = new Date(dayState.journey_paused_at);
-    const startAt = new Date(dayState.journey_started_at!);
+    const pausedAt = new Date(ds.journey_paused_at);
+    const startAt = new Date(ds.journey_started_at!);
     const pausedDurationMs = new Date(nowIso).getTime() - pausedAt.getTime();
     const newStart = new Date(
       startAt.getTime() + pausedDurationMs
     ).toISOString();
     const next: DayState = {
-      ...dayState,
+      ...ds,
       journey_started_at: newStart,
       journey_paused_at: null,
       last_sync: nowIso,
@@ -412,7 +432,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const { error } = await supabase.from('day_state').upsert(next);
     if (error) throw error;
     setDayStateState(next);
-  }, [dayState]);
+  }, []);
 
   // ===== Sincronización en tiempo real (Supabase Realtime) =====
   //
@@ -496,11 +516,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
         }
       )
       .subscribe((status) => {
-        // Si la suscripción se cae temporalmente, forzar una recarga del
-        // estado para que los clientes vuelvan a estar sincronizados.
+        // Reconexión robusta: si el canal se cae o demora, recargar el
+        // estado completo desde Supabase para que el cliente vuelva a estar
+        // sincronizado con la fuente de verdad.
         if (status === 'SUBSCRIBED') return;
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          void loadAll();
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          void loadAllRef.current();
         }
       });
 
