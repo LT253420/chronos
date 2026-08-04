@@ -1,4 +1,4 @@
-import { Activity } from '@/types';
+import { Activity, SECONDS_PER_DAY } from '@/types';
 
 /**
  * Funciones de tiempo y formato para Chronos.
@@ -7,16 +7,17 @@ import { Activity } from '@/types';
  * esos segundos a texto legible para las personas, sin decimales ni ruido.
  */
 
-/** Convierte segundos a un texto compacto: 1h 42m, 45m, 30s, 0s. */
+/** Convierte segundos a un texto compacto: 1h 42m, 45m, 30s, 0s.
+ *  Soporta valores negativos (prefijo -) para el tiempo disponible. */
 export function formatDuration(totalSeconds: number): string {
-  const s = Math.max(0, Math.floor(totalSeconds));
+  const negative = totalSeconds < 0;
+  const s = Math.floor(Math.abs(totalSeconds));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
 
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m`;
-  return `${sec}s`;
+  const body = h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m` : `${sec}s`;
+  return `${negative ? '-' : ''}${body}`;
 }
 
 /** Convierte segundos a un texto corto para espacios reducidos: 1h42m, 45m. */
@@ -106,6 +107,11 @@ export function formatLongDate(date: Date = new Date()): string {
 /** Calcula cuántos segundos pasaron desde medianoche hasta `date`. */
 export function secondsSinceMidnight(date: Date = new Date()): number {
   return date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds();
+}
+
+/** Segundos restantes hasta la medianoche del día actual. */
+export function secondsUntilMidnight(date: Date = new Date()): number {
+  return SECONDS_PER_DAY - secondsSinceMidnight(date);
 }
 
 /**

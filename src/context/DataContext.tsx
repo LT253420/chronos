@@ -24,6 +24,7 @@ import {
   totalCommittedToday,
   totalRegisteredToday,
 } from '@/lib/calculations';
+import { archiveDay } from '@/lib/dayRollover';
 
 /**
  * DataContext: la fuente de verdad de la aplicación.
@@ -298,28 +299,82 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [dayState]
   );
 
-  // ===== Jornada: iniciar el día =====
+  // ===== Historial =====
 
+  const saveHistoryEntry = useCallback<
+    DataContextValue['saveHistoryEntry']
+  >(async (entry) => {
+    const { data, error } = await supabase
+      .from('history')
+      .upsert(entry, { onConflict: 'day' })
+      .select()
+      .single();
+    if (error) throw error;
+    if (data) {
+      setHistory((prev) => {
+        const filtered = prev.filter((h) => h.day !== entry.day);
+        return [data as HistoryEntry, ...filtered];
+      });
+    }
+  }, []);
+
+  // ===== Jornada: iniciar el día =====
+  // Si ya existía una jornada para hoy (reiniciar), archiva el día y borra
+  // el progreso de hoy — exactamente el mismo flujo que el cambio de día
+  // automático a las 00:00, pero usando el día actual.
   const startJourney = useCallback(async () => {
     const nowIso = new Date().toISOString();
-    const base: DayState = {
+    const today = todayString();
+
+    // Si había una jornada previa hoy, archivar y reiniciar como cambio de día.
+    if (dayState?.journey_started_at && dayState.today === today) {
+      await archiveDay({
+        dayToArchive: today,
+        activities,
+        progress,
+        history,
+        journeyStartedAt: dayState.journey_started_at,
+        saveHistoryEntry,
+      });
+      // Borrar el progreso de hoy (en un cambio de día real, el progreso del
+      // día anterior simplemente queda fuera del filtro `today`; aquí
+      // seguimos en el mismo día, así que hay que eliminarlo explícitamente).
+      const { error: delErr } = await supabase
+        .from('progress')
+        .delete()
+        .eq('day', today);
+      if (delErr) throw delErr;
+      setProgress((prev) => prev.filter((p) => p.day !== today));
+
+      // Reiniciar la sesión activa a idle.
+      const idleSession: ActiveSession = {
+        id: ACTIVE_SESSION_ID,
+        activity_id: null,
+        state: 'idle',
+        pomodoro_phase: null,
+        phase_remaining_seconds: 0,
+        accumulated_worked_seconds: 0,
+        session_started_at: null,
+        updated_at: nowIso,
+      };
+      const { error: sErr } = await supabase
+        .from('active_session')
+        .upsert(idleSession);
+      if (sErr) throw sErr;
+      setSessionState(idleSession);
+    }
+
+    const next: DayState = {
       id: DAY_STATE_ID,
-      today: todayString(),
+      today,
       last_sync: nowIso,
       journey_started_at: nowIso,
-      journey_paused_at: null,
-    };
-    const current = dayState ?? base;
-    const next = {
-      ...current,
-      journey_started_at: nowIso,
-      last_sync: nowIso,
       journey_paused_at: null,
     };
     const { error } = await supabase.from('day_state').upsert(next);
     if (error) throw error;
     setDayStateState(next);
-  }, [dayState]);
+  }, [dayState, activities, progress, history, saveHistoryEntry]);
 
   // ===== Jornada: pausar el día =====
   // Detiene el conteo de tiempo. No modifica ningún dato registrado.
@@ -358,25 +413,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (error) throw error;
     setDayStateState(next);
   }, [dayState]);
-
-  // ===== Historial =====
-
-  const saveHistoryEntry = useCallback<
-    DataContextValue['saveHistoryEntry']
-  >(async (entry) => {
-    const { data, error } = await supabase
-      .from('history')
-      .upsert(entry, { onConflict: 'day' })
-      .select()
-      .single();
-    if (error) throw error;
-    if (data) {
-      setHistory((prev) => {
-        const filtered = prev.filter((h) => h.day !== entry.day);
-        return [data as HistoryEntry, ...filtered];
-      });
-    }
-  }, []);
 
   // ===== Sincronización en tiempo real (Supabase Realtime) =====
   //
@@ -459,7 +495,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
           });
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        // Si la suscripción se cae temporalmente, forzar una recarga del
+        // estado para que los clientes vuelvan a estar sincronizados.
+        if (status === 'SUBSCRIBED') return;
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          void loadAll();
+        }
+      });
 
     return () => {
       supabase.removeChannel(channel);

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Clock, Gauge, BookOpen, CircleAlert as AlertCircle, TrendingUp } from 'lucide-react';
+import { Clock, Gauge, BookOpen, CircleAlert as AlertCircle, Hourglass } from 'lucide-react';
 import { useData, useEnrichedActivities } from '@/context/DataContext';
 import { useClock } from '@/hooks/useClock';
 import {
@@ -11,6 +11,7 @@ import {
   formatDuration,
   formatLongDate,
   formatTimeOfDay,
+  secondsUntilMidnight,
 } from '@/lib/time';
 import { ActivityCard } from '@/components/ActivityCard';
 import { ActivityWithProgress } from '@/types';
@@ -56,6 +57,7 @@ export function Dashboard({ onSelectActivity }: DashboardProps) {
   );
   const availableValColor = availableColorClass(available);
   const availableLabelColor = availableLabelColorClass(available);
+  const remainingInDay = secondsUntilMidnight(now);
   const unregistered = useMemo(
     () => unregisteredToday(registered, journeyStartedAt, now),
     [registered, journeyStartedAt, now]
@@ -94,9 +96,9 @@ export function Dashboard({ onSelectActivity }: DashboardProps) {
             value={formatDuration(committed)}
           />
           <TimeIndicator
-            icon={<TrendingUp size={16} />}
-            label="Registrado"
-            value={formatDuration(registered)}
+            icon={<Hourglass size={16} />}
+            label="Restante del día"
+            value={formatDuration(remainingInDay)}
           />
           <TimeIndicator
             icon={<AlertCircle size={16} />}
