@@ -380,6 +380,9 @@ export function usePomodoroEngine(
       pendingLocalUpdateRef.current = true;
       await setSession({
         state: 'break' as SystemState,
+        pomodoro_phase: 'break',
+        phase_remaining_seconds: phaseRemainingRef.current,
+        accumulated_worked_seconds: sessionWorkedRef.current,
         session_started_at: nowIso,
       });
     } else {
@@ -389,6 +392,9 @@ export function usePomodoroEngine(
       pendingLocalUpdateRef.current = true;
       await setSession({
         state: 'working' as SystemState,
+        pomodoro_phase: 'work',
+        phase_remaining_seconds: phaseRemainingRef.current,
+        accumulated_worked_seconds: sessionWorkedRef.current,
         session_started_at: nowIso,
       });
     }

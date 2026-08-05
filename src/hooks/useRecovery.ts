@@ -169,7 +169,6 @@ async function reconstructSession({
 }): Promise<void> {
   const activity = activities.find((a) => a.id === session.activity_id);
   if (!activity) {
-    // La actividad fue eliminada mientras la sesión estaba activa.
     await setSession({
       state: 'idle',
       activity_id: null,
@@ -180,28 +179,38 @@ async function reconstructSession({
     return;
   }
 
-  const elapsed = Math.max(
+  // El tiempo real transcurrido desde session_started_at hasta ahora.
+  // Usamos session_started_at (no last_sync) porque es la referencia que
+  // TODOS los dispositivos usan para reconstruir el cronómetro. last_sync
+  // puede estar desactualizado si otro dispositivo escribió heartbeat.
+  const startedAt = session.session_started_at
+    ? new Date(session.session_started_at).getTime()
+    : new Date(lastSync).getTime();
+  const totalElapsed = Math.max(
     0,
-    Math.floor((now.getTime() - new Date(lastSync).getTime()) / 1000)
+    Math.floor((now.getTime() - startedAt) / 1000)
   );
-  if (elapsed === 0) {
-    // No pasó tiempo: solo pausar.
+
+  // El tiempo ya acumulado antes del segmento actual.
+  const accumulated = session.accumulated_worked_seconds ?? 0;
+
+  if (totalElapsed === 0) {
     if (session.state === 'working' || session.state === 'break') {
       await setSession({ state: 'paused' });
     }
     return;
   }
 
-  // Progreso ya registrado hoy para esta actividad.
-  // addProgress acumulará; el cap evita pasarse del objetivo.
-  const alreadyDone = 0;
+  // Progreso ya guardado en Supabase para esta actividad hoy.
+  // addProgress acumula sobre lo existente, así que el cap se basa en lo
+  // que falta hasta el objetivo.
+  const alreadyDone = accumulated;
   if (!activity.pomodoro_enabled) {
-    // ===== Cronómetro: todo el tiempo transcurrido es trabajo =====
     const remainingToGoal = Math.max(
       0,
       activity.daily_goal_seconds - alreadyDone
     );
-    const workSeconds = Math.min(elapsed, remainingToGoal);
+    const workSeconds = Math.min(totalElapsed, remainingToGoal);
     if (workSeconds > 0) {
       await addProgress(activity.id, workSeconds);
     }
@@ -209,16 +218,17 @@ async function reconstructSession({
       state: 'paused',
       pomodoro_phase: null,
       phase_remaining_seconds: 0,
+      accumulated_worked_seconds: accumulated + workSeconds,
+      session_started_at: null,
     });
     return;
   }
 
   // ===== Pomodoro: intercalar trabajo y descanso =====
-  // Reconstruimos el avance fase por fase desde el estado almacenado.
   let phase: 'work' | 'break' =
     session.pomodoro_phase === 'break' ? 'break' : 'work';
   let phaseRemaining = session.phase_remaining_seconds;
-  let timeLeft = elapsed;
+  let timeLeft = totalElapsed;
   let totalWork = 0;
   const remainingToGoal = Math.max(0, activity.daily_goal_seconds - alreadyDone);
 
@@ -267,19 +277,23 @@ async function reconstructSession({
   }
 
   // ¿Se completó el objetivo?
-  const isCompleted = totalWork >= remainingToGoal && remainingToGoal === 0;
+  const isCompleted = remainingToGoal === 0;
 
   if (isCompleted) {
     await setSession({
       state: 'completed',
       pomodoro_phase: null,
       phase_remaining_seconds: 0,
+      accumulated_worked_seconds: accumulated + totalWork,
+      session_started_at: null,
     });
   } else {
     await setSession({
       state: 'paused',
       pomodoro_phase: phase,
       phase_remaining_seconds: phaseRemaining,
+      accumulated_worked_seconds: accumulated + totalWork,
+      session_started_at: null,
     });
   }
 }

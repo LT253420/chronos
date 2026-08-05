@@ -153,6 +153,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     loadAllRef.current = loadAll;
   }, [loadAll]);
 
+  // Carga inicial al montar.
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
   // ===== Actividades =====
 
   const createActivity = useCallback<DataContextValue['createActivity']>(
