@@ -73,8 +73,11 @@ export function ActivityPage({
   // la respuesta de la base de datos. Así los botones reaccionan de inmediato.
   const engineState = engine.engineState;
 
-  // El motor gestiona el estado del Sistema a través del callback onCompleted
-  // y de su propio useEffect de hidratación. No duplicamos la sincronización aquí.
+  // Sincroniza el estado global (color de toda la interfaz) con el motor.
+  useEffect(() => {
+    setState(engineState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engineState]);
 
   // Tiempo trabajado hoy en esta actividad (incluye sesión actual).
   const workedToday = todayProgress[activity.id] ?? 0;

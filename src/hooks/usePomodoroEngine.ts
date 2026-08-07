@@ -6,27 +6,49 @@ import { Activity, ActiveSession, PomodoroPhase, SystemState } from '@/types';
 /**
  * Motor Pomodoro + cronómetro de Chronos.
  *
- * Sincronización entre dispositivos:
- * - Supabase es la única fuente de verdad.
- * - El dispositivo que realiza la última acción (start/pause/resume) es el
- *   "propietario". Sólo el propietario escribe progreso y dispara transiciones.
- * - Los demás dispositivos reconstruyen el tiempo usando
- *   accumulated_worked_seconds + (now - session_started_at) y lo muestran
- *   sin escribir a la base.
- * - El propietario envía un heartbeat cada 5s (junto con el flush de progreso)
- *   para que dispositivos que se unen tarde puedan reconstruir el tiempo.
+ * Esta es la pieza central de la pantalla de Actividad. Maneja dos modos:
+ *
+ * 1. Cronómetro (pomodoro desactivado): cuenta tiempo de trabajo sin descansos
+ *    hasta llegar al objetivo.
+ *
+ * 2. Pomodoro (activado): alterna automáticamente entre bloques de trabajo y
+ *    descanso. Cuando termina un bloque de trabajo, pasa sola a DESCANSO.
+ *    Cuando termina el descanso, comienza sola el siguiente bloque de trabajo.
+ *    Hasta completar el objetivo. Los descansos NO cuentan como trabajo.
+ *
+ * Decisiones de diseño para estabilidad:
+ * - El "tick" usa refs (no estado React) para leer/escribir el conteo. Así el
+ *   intervalo se inicia una sola vez y no se reinicia en cada render.
+ * - El progreso se guarda en la base de datos en lotes (cada 5 segundos), no
+ *   segundo a segundo. Esto reduce drásticamente las escrituras y evita
+ *   saturar la red. Desde el punto de vista del usuario, el guardado sigue
+ *   siendo automático e inmediato (no hay botón "Guardar").
+ * - El estado de la sesión solo se persiste en los cambios de estado reales
+ *   (iniciar, pausar, reanudar, cambiar de fase, completar, finalizar), no en
+ *   cada segundo.
+ * - El temporizador que ve el usuario se actualiza cada segundo desde un
+ *   estado local de display, separado de la lógica del tick.
  */
 
+/** Intervalo de guardado de progreso en la base de datos (segundos). */
 const SAVE_INTERVAL_SECONDS = 5;
 
 export interface PomodoroEngine {
+  /** Segundos restantes en la fase actual (para mostrar en el temporizador). */
   phaseRemaining: number;
+  /** Segundos trabajados en la sesión actual (no incluye descansos ni pausas). */
   sessionWorked: number;
+  /** Fase actual del Pomodoro. */
   phase: PomodoroPhase;
+  /** Estado actual del motor (se actualiza al instante, sin esperas asíncronas). */
   engineState: SystemState;
+  /** Inicia una nueva actividad desde cero. */
   start: (activity: Activity) => Promise<void>;
+  /** Pausa el trabajo (estado PAUSADO). */
   pause: () => Promise<void>;
+  /** Reanuda desde pausa. */
   resume: () => Promise<void>;
+  /** Finaliza la actividad y vuelve al dashboard. */
   finish: () => Promise<void>;
 }
 
@@ -38,6 +60,7 @@ export function usePomodoroEngine(
   const { addProgress, setSession } = useData();
   const { setState } = useSystem();
 
+  // ===== Refs: valores que el tick lee/escribe sin causar re-renders =====
   const tickRef = useRef<number | null>(null);
   const lastTickRef = useRef<number>(Date.now());
   const phaseRemainingRef = useRef(session?.phase_remaining_seconds ?? 0);
@@ -46,18 +69,17 @@ export function usePomodoroEngine(
   const pomodoroPhaseRef = useRef<PomodoroPhase>(session?.pomodoro_phase ?? null);
   const activityRef = useRef<Activity | null>(activity);
   const onCompletedRef = useRef(onCompleted);
-  const accumulatorRef = useRef(0);
+  const accumulatorRef = useRef(0); // segundos acumulados para guardar en lote
+  const lastSeenUpdatedAtRef = useRef<string | null>(null); // evita procesar el mismo evento de sesión dos veces
 
-  // El dispositivo que realizó la última acción es el propietario.
-  // Sólo el propietario escribe progreso y dispara transiciones de fase.
-  const isOwnerRef = useRef(false);
-  // Se pone en true antes de un setSession local para distinguirlo de un
-  // cambio remoto (realtime) en la hidratación.
-  const pendingLocalUpdateRef = useRef(false);
-
+  // Mantener los refs sincronizados con los props/cambios externos.
+  // Solo actualizamos si el prop no es null: cuando llamamos a start() con una
+  // actividad, el prop todavía es null (isCurrentSession aún es false), así que
+  // no debemos sobrescribir el valor que start() acaba de fijar.
   if (activity) activityRef.current = activity;
   onCompletedRef.current = onCompleted;
 
+  // ===== Estado de display: lo que ve el usuario (se actualiza cada segundo) =====
   const [displayPhase, setDisplayPhase] = useState(
     session?.phase_remaining_seconds ?? 0
   );
@@ -66,6 +88,12 @@ export function usePomodoroEngine(
     session?.pomodoro_phase ?? null
   );
 
+  // ===== Estado de control del motor =====
+  // engineState: estado actual del motor (se actualiza al instante para que la
+  //   interfaz pueda reaccionar sin esperar la respuesta de la base de datos).
+  // running: controla si el intervalo del tick debe estar activo. Es un estado
+  //   (no un ref) para que el useEffect que inicia/detiene el tick reaccione
+  //   de forma confiable cuando cambia.
   const [engineState, setEngineState] = useState<SystemState>(
     session?.state ?? 'idle'
   );
@@ -74,16 +102,14 @@ export function usePomodoroEngine(
   );
 
   // ===== Hidratación / sincronización entre dispositivos =====
+  // Cada vez que la sesión cambia (por realtime de Supabase o por una acción
+  // local), recalcula los refs desde los datos almacenados. Esto permite que
+  // cualquier dispositivo reconstruya el tiempo exacto usando
+  // accumulated_worked_seconds + (now - session_started_at).
   useEffect(() => {
     if (!session) return;
-
-    if (pendingLocalUpdateRef.current) {
-      // Cambio local: somos el propietario. Sincronizar refs.
-      pendingLocalUpdateRef.current = false;
-    } else {
-      // Cambio remoto: otro dispositivo tomó control. Perdimos ownership.
-      isOwnerRef.current = false;
-    }
+    if (session.updated_at === lastSeenUpdatedAtRef.current) return;
+    lastSeenUpdatedAtRef.current = session.updated_at;
 
     sessionStateRef.current = session.state;
     pomodoroPhaseRef.current = session.pomodoro_phase;
@@ -97,7 +123,8 @@ export function usePomodoroEngine(
       const elapsed = Math.max(
         0,
         Math.floor(
-          (Date.now() - new Date(session.session_started_at).getTime()) / 1000
+          (Date.now() - new Date(session.session_started_at).getTime()) /
+            1000
         )
       );
       if (session.state === 'working') {
@@ -125,32 +152,20 @@ export function usePomodoroEngine(
     setRunning(shouldRun);
   }, [session, setState]);
 
-  /** Guarda el progreso acumulado y opcionalmente envía un heartbeat. */
-  const flushProgress = useCallback(
-    async (heartbeat = false) => {
-      if (!isOwnerRef.current) return;
-      const a = activityRef.current;
-      const secs = accumulatorRef.current;
-      if (a && secs > 0) {
-        accumulatorRef.current = 0;
-        try {
-          await addProgress(a.id, secs);
-        } catch (e) {
-          console.error('Error guardando progreso:', e);
-        }
-      }
-      if (heartbeat) {
-        pendingLocalUpdateRef.current = true;
-        try {
-          await setSession({});
-        } catch (e) {
-          pendingLocalUpdateRef.current = false;
-        }
-      }
-    },
-    [addProgress, setSession]
-  );
+  /** Guarda el progreso acumulado en la base de datos y reinicia el acumulador. */
+  const flushProgress = useCallback(async () => {
+    const a = activityRef.current;
+    const secs = accumulatorRef.current;
+    if (!a || secs <= 0) return;
+    accumulatorRef.current = 0;
+    try {
+      await addProgress(a.id, secs);
+    } catch (e) {
+      console.error('Error guardando progreso:', e);
+    }
+  }, [addProgress]);
 
+  /** Detiene el intervalo del motor. */
   const stopTick = useCallback(() => {
     if (tickRef.current !== null) {
       window.clearInterval(tickRef.current);
@@ -158,6 +173,7 @@ export function usePomodoroEngine(
     }
   }, []);
 
+  /** Completa la actividad: estado COMPLETADO, detiene conteo, guarda progreso. */
   const completeActivity = useCallback(async () => {
     stopTick();
     setRunning(false);
@@ -167,8 +183,6 @@ export function usePomodoroEngine(
     pomodoroPhaseRef.current = null;
     phaseRemainingRef.current = 0;
     setState('completed');
-    isOwnerRef.current = true;
-    pendingLocalUpdateRef.current = true;
     await setSession({
       state: 'completed' as SystemState,
       pomodoro_phase: null,
@@ -180,9 +194,12 @@ export function usePomodoroEngine(
   }, [flushProgress, setSession, setState, stopTick]);
 
   /**
-   * El corazón del motor: se ejecuta cada segundo.
-   * Todos los dispositivos actualizan el display, pero sólo el propietario
-   * escribe progreso y dispara transiciones de fase.
+   * El corazón del motor: se ejecuta cada segundo mientras se trabaja o descansa.
+   * Usa la diferencia de tiempo real para no perder segundos si el navegador
+   * ralentiza el intervalo (p. ej. en pestaña en segundo plano).
+   *
+   * Lee y escribe solo en refs, nunca en estado React, para evitar reiniciar el
+   * intervalo en cada tick.
    */
   const tick = useCallback(async () => {
     const a = activityRef.current;
@@ -195,46 +212,47 @@ export function usePomodoroEngine(
 
     const currentState = sessionStateRef.current;
     const currentPhase = pomodoroPhaseRef.current;
-    const isOwner = isOwnerRef.current;
 
-    // ===== Cronómetro (sin Pomodoro) =====
+    // ===== Modo CRONÓMETRO (sin Pomodoro) =====
     if (!a.pomodoro_enabled) {
       if (currentState !== 'working') return;
       sessionWorkedRef.current += delta;
-      setDisplayWorked(sessionWorkedRef.current);
-      if (!isOwner) return;
       accumulatorRef.current += delta;
+      setDisplayWorked(sessionWorkedRef.current);
+
+      // Guardar en lotes cada SAVE_INTERVAL_SECONDS.
       if (accumulatorRef.current >= SAVE_INTERVAL_SECONDS) {
-        void flushProgress(true);
+        void flushProgress();
       }
+      // ¿Llegó al objetivo?
       if (sessionWorkedRef.current >= a.daily_goal_seconds) {
         void completeActivity();
       }
       return;
     }
 
-    // ===== Pomodoro: trabajo =====
+    // ===== Modo POMODORO: fase de TRABAJO =====
     if (currentState === 'working' && currentPhase === 'work') {
       phaseRemainingRef.current = Math.max(
         0,
         phaseRemainingRef.current - delta
       );
       sessionWorkedRef.current += delta;
+      accumulatorRef.current += delta;
       setDisplayPhase(phaseRemainingRef.current);
       setDisplayWorked(sessionWorkedRef.current);
 
-      if (!isOwner) return;
-
-      accumulatorRef.current += delta;
       if (accumulatorRef.current >= SAVE_INTERVAL_SECONDS) {
-        void flushProgress(true);
+        void flushProgress();
       }
 
+      // ¿Llegó al objetivo de trabajo total?
       if (sessionWorkedRef.current >= a.daily_goal_seconds) {
         void completeActivity();
         return;
       }
 
+      // ¿Terminó el bloque de trabajo? -> pasar a DESCANSO automáticamente.
       if (phaseRemainingRef.current <= 0) {
         await flushProgress();
         pomodoroPhaseRef.current = 'break';
@@ -243,7 +261,6 @@ export function usePomodoroEngine(
         setDisplayPomodoroPhase('break');
         setDisplayPhase(a.break_seconds);
         setState('break');
-        pendingLocalUpdateRef.current = true;
         await setSession({
           state: 'break' as SystemState,
           pomodoro_phase: 'break',
@@ -255,16 +272,16 @@ export function usePomodoroEngine(
       return;
     }
 
-    // ===== Pomodoro: descanso =====
+    // ===== Modo POMODORO: fase de DESCANSO =====
     if (currentState === 'break' && currentPhase === 'break') {
       phaseRemainingRef.current = Math.max(
         0,
         phaseRemainingRef.current - delta
       );
       setDisplayPhase(phaseRemainingRef.current);
+      // El descanso NO cuenta como trabajo.
 
-      if (!isOwner) return;
-
+      // ¿Terminó el descanso? -> comenzar siguiente bloque de trabajo.
       if (phaseRemainingRef.current <= 0) {
         pomodoroPhaseRef.current = 'work';
         phaseRemainingRef.current = a.work_seconds;
@@ -272,7 +289,6 @@ export function usePomodoroEngine(
         setDisplayPomodoroPhase('work');
         setDisplayPhase(a.work_seconds);
         setState('working');
-        pendingLocalUpdateRef.current = true;
         await setSession({
           state: 'working' as SystemState,
           pomodoro_phase: 'work',
@@ -283,12 +299,16 @@ export function usePomodoroEngine(
     }
   }, [completeActivity, flushProgress, setSession, setState]);
 
+  /** Inicia el intervalo del motor (una sola vez por sesión activa). */
   const startTick = useCallback(() => {
     stopTick();
     lastTickRef.current = Date.now();
     tickRef.current = window.setInterval(() => void tick(), 1000);
   }, [stopTick, tick]);
 
+  // Control del intervalo: inicia cuando el motor está corriendo (working/break),
+  // se detiene en cualquier otro estado. Usamos el estado `running` (no un ref)
+  // para que React detecte el cambio y re-ejecute este efecto de forma confiable.
   useEffect(() => {
     if (running) {
       startTick();
@@ -298,6 +318,9 @@ export function usePomodoroEngine(
     return () => stopTick();
   }, [running, startTick, stopTick]);
 
+  // Reinicia el contador de sesión cuando cambia la actividad.
+  // Solo si NO hay sesión activa para esta actividad (la hidratación se encarga
+  // de ese caso).
   useEffect(() => {
     if (session) return;
     sessionWorkedRef.current = 0;
@@ -305,6 +328,7 @@ export function usePomodoroEngine(
     setDisplayWorked(0);
   }, [activity?.id, session]);
 
+  /** Inicia una nueva actividad desde cero. */
   const start = useCallback<PomodoroEngine['start']>(
     async (act) => {
       activityRef.current = act;
@@ -313,7 +337,6 @@ export function usePomodoroEngine(
       setDisplayWorked(0);
       setEngineState('working');
       setRunning(true);
-      isOwnerRef.current = true;
 
       if (act.pomodoro_enabled) {
         pomodoroPhaseRef.current = 'work';
@@ -322,7 +345,6 @@ export function usePomodoroEngine(
         setDisplayPomodoroPhase('work');
         setDisplayPhase(act.work_seconds);
         setState('working');
-        pendingLocalUpdateRef.current = true;
         await setSession({
           activity_id: act.id,
           state: 'working' as SystemState,
@@ -338,7 +360,6 @@ export function usePomodoroEngine(
         setDisplayPomodoroPhase(null);
         setDisplayPhase(0);
         setState('working');
-        pendingLocalUpdateRef.current = true;
         await setSession({
           activity_id: act.id,
           state: 'working' as SystemState,
@@ -352,14 +373,13 @@ export function usePomodoroEngine(
     [setSession, setState]
   );
 
+  /** Pausa el trabajo. */
   const pause = useCallback<PomodoroEngine['pause']>(async () => {
     setRunning(false);
     setEngineState('paused');
     sessionStateRef.current = 'paused';
     setState('paused');
-    isOwnerRef.current = true;
     await flushProgress();
-    pendingLocalUpdateRef.current = true;
     await setSession({
       state: 'paused' as SystemState,
       accumulated_worked_seconds: sessionWorkedRef.current,
@@ -368,38 +388,31 @@ export function usePomodoroEngine(
     });
   }, [flushProgress, setSession, setState]);
 
+  /** Reanuda desde pausa. */
   const resume = useCallback<PomodoroEngine['resume']>(async () => {
     const wasBreak = pomodoroPhaseRef.current === 'break';
     setRunning(true);
     const nowIso = new Date().toISOString();
-    isOwnerRef.current = true;
     if (wasBreak) {
       sessionStateRef.current = 'break';
       setEngineState('break');
       setState('break');
-      pendingLocalUpdateRef.current = true;
       await setSession({
         state: 'break' as SystemState,
-        pomodoro_phase: 'break',
-        phase_remaining_seconds: phaseRemainingRef.current,
-        accumulated_worked_seconds: sessionWorkedRef.current,
         session_started_at: nowIso,
       });
     } else {
       sessionStateRef.current = 'working';
       setEngineState('working');
       setState('working');
-      pendingLocalUpdateRef.current = true;
       await setSession({
         state: 'working' as SystemState,
-        pomodoro_phase: 'work',
-        phase_remaining_seconds: phaseRemainingRef.current,
-        accumulated_worked_seconds: sessionWorkedRef.current,
         session_started_at: nowIso,
       });
     }
   }, [setSession, setState]);
 
+  /** Finaliza la actividad (volver al dashboard sin completar). */
   const finish = useCallback<PomodoroEngine['finish']>(async () => {
     setRunning(false);
     setEngineState('idle');
@@ -412,9 +425,7 @@ export function usePomodoroEngine(
     setDisplayWorked(0);
     setDisplayPomodoroPhase(null);
     setState('idle');
-    isOwnerRef.current = true;
     await flushProgress();
-    pendingLocalUpdateRef.current = true;
     await setSession({
       state: 'idle' as SystemState,
       activity_id: null,

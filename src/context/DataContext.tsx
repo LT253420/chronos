@@ -24,7 +24,6 @@ import {
   totalCommittedToday,
   totalRegisteredToday,
 } from '@/lib/calculations';
-import { archiveDay } from '@/lib/dayRollover';
 
 /**
  * DataContext: la fuente de verdad de la aplicación.
@@ -95,29 +94,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Refs para evitar closures obsoletos en callbacks y en handlers de Realtime.
-  // Siempre reflejan el último estado conocido (que es un espejo de Supabase).
+  // Ref para evitar renders en cascada al desmontar.
   const mounted = useRef(true);
-  const sessionRef = useRef<ActiveSession | null>(null);
-  const dayStateRef = useRef<DayState | null>(null);
-  const activitiesRef = useRef<Activity[]>([]);
-  const progressRef = useRef<Progress[]>([]);
-  const historyRef = useRef<HistoryEntry[]>([]);
-  const loadAllRef = useRef<() => Promise<void>>(async () => {});
-
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
   }, []);
-
-  // Mantiene los refs sincronizados con el estado en cada render.
-  sessionRef.current = session;
-  dayStateRef.current = dayState;
-  activitiesRef.current = activities;
-  progressRef.current = progress;
-  historyRef.current = history;
 
   /** Carga inicial de todos los datos desde Supabase. */
   const loadAll = useCallback(async () => {
@@ -149,11 +133,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }, []);
 
-  useEffect(() => {
-    loadAllRef.current = loadAll;
-  }, [loadAll]);
-
-  // Carga inicial al montar.
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
@@ -286,15 +265,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
         session_started_at: null,
         updated_at: new Date().toISOString(),
       };
-      // Usa el ref para no depender de `session` en el closure (evita
-      // closures obsoletos cuando varios dispositivos escriben a la vez).
-      const current = sessionRef.current ?? base;
+      const current = session ?? base;
       const next = { ...current, ...patch, updated_at: new Date().toISOString() };
       const { error } = await supabase.from('active_session').upsert(next);
       if (error) throw error;
       setSessionState(next);
     },
-    []
+    [session]
   );
 
   // ===== Estado del día =====
@@ -308,7 +285,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         journey_started_at: null,
         journey_paused_at: null,
       };
-      const current = dayStateRef.current ?? base;
+      const current = dayState ?? base;
       const next = {
         ...current,
         ...patch,
@@ -318,8 +295,69 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (error) throw error;
       setDayStateState(next);
     },
-    []
+    [dayState]
   );
+
+  // ===== Jornada: iniciar el día =====
+
+  const startJourney = useCallback(async () => {
+    const nowIso = new Date().toISOString();
+    const base: DayState = {
+      id: DAY_STATE_ID,
+      today: todayString(),
+      last_sync: nowIso,
+      journey_started_at: nowIso,
+      journey_paused_at: null,
+    };
+    const current = dayState ?? base;
+    const next = {
+      ...current,
+      journey_started_at: nowIso,
+      last_sync: nowIso,
+      journey_paused_at: null,
+    };
+    const { error } = await supabase.from('day_state').upsert(next);
+    if (error) throw error;
+    setDayStateState(next);
+  }, [dayState]);
+
+  // ===== Jornada: pausar el día =====
+  // Detiene el conteo de tiempo. No modifica ningún dato registrado.
+  const pauseJourney = useCallback(async () => {
+    if (!dayState || !dayState.journey_started_at) return;
+    const nowIso = new Date().toISOString();
+    const next: DayState = {
+      ...dayState,
+      journey_paused_at: nowIso,
+      last_sync: nowIso,
+    };
+    const { error } = await supabase.from('day_state').upsert(next);
+    if (error) throw error;
+    setDayStateState(next);
+  }, [dayState]);
+
+  // ===== Jornada: reanudar el día =====
+  // Avanza journey_started_at para saltar el tiempo pausado, de modo que
+  // el tiempo transcurrido mientras estuvo pausada NO cuente como sin registrar.
+  const resumeJourney = useCallback(async () => {
+    if (!dayState || !dayState.journey_paused_at) return;
+    const nowIso = new Date().toISOString();
+    const pausedAt = new Date(dayState.journey_paused_at);
+    const startAt = new Date(dayState.journey_started_at!);
+    const pausedDurationMs = new Date(nowIso).getTime() - pausedAt.getTime();
+    const newStart = new Date(
+      startAt.getTime() + pausedDurationMs
+    ).toISOString();
+    const next: DayState = {
+      ...dayState,
+      journey_started_at: newStart,
+      journey_paused_at: null,
+      last_sync: nowIso,
+    };
+    const { error } = await supabase.from('day_state').upsert(next);
+    if (error) throw error;
+    setDayStateState(next);
+  }, [dayState]);
 
   // ===== Historial =====
 
@@ -338,105 +376,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
         return [data as HistoryEntry, ...filtered];
       });
     }
-  }, []);
-
-  // ===== Jornada: iniciar el día =====
-  // Si ya existía una jornada para hoy (reiniciar), archiva el día y borra
-  // el progreso de hoy — exactamente el mismo flujo que el cambio de día
-  // automático a las 00:00, pero usando el día actual.
-  const startJourney = useCallback(async () => {
-    const nowIso = new Date().toISOString();
-    const today = todayString();
-    const ds = dayStateRef.current;
-
-    // Si había una jornada previa hoy, archivar y reiniciar como cambio de día.
-    if (ds?.journey_started_at && ds.today === today) {
-      await archiveDay({
-        dayToArchive: today,
-        activities: activitiesRef.current,
-        progress: progressRef.current,
-        history: historyRef.current,
-        journeyStartedAt: ds.journey_started_at,
-        saveHistoryEntry,
-      });
-      // Borrar el progreso de hoy (en un cambio de día real, el progreso del
-      // día anterior simplemente queda fuera del filtro `today`; aquí
-      // seguimos en el mismo día, así que hay que eliminarlo explícitamente).
-      const { error: delErr } = await supabase
-        .from('progress')
-        .delete()
-        .eq('day', today);
-      if (delErr) throw delErr;
-      setProgress((prev) => prev.filter((p) => p.day !== today));
-
-      // Reiniciar la sesión activa a idle.
-      const idleSession: ActiveSession = {
-        id: ACTIVE_SESSION_ID,
-        activity_id: null,
-        state: 'idle',
-        pomodoro_phase: null,
-        phase_remaining_seconds: 0,
-        accumulated_worked_seconds: 0,
-        session_started_at: null,
-        updated_at: nowIso,
-      };
-      const { error: sErr } = await supabase
-        .from('active_session')
-        .upsert(idleSession);
-      if (sErr) throw sErr;
-      setSessionState(idleSession);
-    }
-
-    const next: DayState = {
-      id: DAY_STATE_ID,
-      today,
-      last_sync: nowIso,
-      journey_started_at: nowIso,
-      journey_paused_at: null,
-    };
-    const { error } = await supabase.from('day_state').upsert(next);
-    if (error) throw error;
-    setDayStateState(next);
-  }, [saveHistoryEntry]);
-
-  // ===== Jornada: pausar el día =====
-  // Detiene el conteo de tiempo. No modifica ningún dato registrado.
-  const pauseJourney = useCallback(async () => {
-    const ds = dayStateRef.current;
-    if (!ds || !ds.journey_started_at) return;
-    const nowIso = new Date().toISOString();
-    const next: DayState = {
-      ...ds,
-      journey_paused_at: nowIso,
-      last_sync: nowIso,
-    };
-    const { error } = await supabase.from('day_state').upsert(next);
-    if (error) throw error;
-    setDayStateState(next);
-  }, []);
-
-  // ===== Jornada: reanudar el día =====
-  // Avanza journey_started_at para saltar el tiempo pausado, de modo que
-  // el tiempo transcurrido mientras estuvo pausada NO cuente como sin registrar.
-  const resumeJourney = useCallback(async () => {
-    const ds = dayStateRef.current;
-    if (!ds || !ds.journey_paused_at) return;
-    const nowIso = new Date().toISOString();
-    const pausedAt = new Date(ds.journey_paused_at);
-    const startAt = new Date(ds.journey_started_at!);
-    const pausedDurationMs = new Date(nowIso).getTime() - pausedAt.getTime();
-    const newStart = new Date(
-      startAt.getTime() + pausedDurationMs
-    ).toISOString();
-    const next: DayState = {
-      ...ds,
-      journey_started_at: newStart,
-      journey_paused_at: null,
-      last_sync: nowIso,
-    };
-    const { error } = await supabase.from('day_state').upsert(next);
-    if (error) throw error;
-    setDayStateState(next);
   }, []);
 
   // ===== Sincronización en tiempo real (Supabase Realtime) =====
@@ -520,15 +459,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           });
         }
       )
-      .subscribe((status) => {
-        // Reconexión robusta: si el canal se cae o demora, recargar el
-        // estado completo desde Supabase para que el cliente vuelva a estar
-        // sincronizado con la fuente de verdad.
-        if (status === 'SUBSCRIBED') return;
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-          void loadAllRef.current();
-        }
-      });
+      .subscribe();
 
     return () => {
       supabase.removeChannel(channel);

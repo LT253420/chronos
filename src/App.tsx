@@ -79,16 +79,20 @@ function Navigator() {
   );
 
   // Sincroniza el estado global con la sesión activa al navegar.
-  // El estado del Sistema (color de toda la interfaz) siempre sigue al
-  // estado de la sesión compartida en Supabase. Nunca se mantiene un estado
-  // local independiente del resto de los dispositivos.
   useEffect(() => {
-    if (session && (session.state === 'working' || session.state === 'break' || session.state === 'paused' || session.state === 'completed')) {
+    if (route === 'activity' && session && session.activity_id === selectedActivityId) {
       setState(session.state);
-    } else {
-      setState('idle');
+    } else if (route !== 'activity') {
+      // Fuera de la pantalla de actividad, si hay sesión trabajando, mantener su estado;
+      // si no, volver a idle.
+      if (session && (session.state === 'working' || session.state === 'break' || session.state === 'paused')) {
+        setState(session.state);
+      } else {
+        setState('idle');
+      }
     }
-  }, [session?.state, setState]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, session?.state, session?.activity_id, selectedActivityId]);
 
   // La actividad seleccionada, enriquecida con su progreso de hoy.
   const selectedActivity = useMemo<ActivityWithProgress | null>(() => {
